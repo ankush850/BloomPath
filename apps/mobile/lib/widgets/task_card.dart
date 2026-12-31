@@ -11,6 +11,7 @@ class TaskCard extends StatelessWidget {
     required this.isCompleted,
     required this.isSkipped,
     this.onToggle,
+    this.trailing,
   });
 
   final String title;
@@ -20,6 +21,7 @@ class TaskCard extends StatelessWidget {
   final bool isCompleted;
   final bool isSkipped;
   final VoidCallback? onToggle;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -104,33 +106,18 @@ class TaskCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: titleColor,
-                              decoration: showCompleted
-                                  ? TextDecoration.lineThrough
-                                  : TextDecoration.none,
-                              decorationColor: titleColor,
-                            ),
-                          ),
-                        ),
-                        if (showCompleted || showSkipped) ...[
-                          const SizedBox(width: 8),
-                          _StatusBadge(
-                            label: statusLabel,
-                            isCompleted: showCompleted,
-                            isDark: isDark,
-                          ),
-                        ],
-                      ],
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: titleColor,
+                        decoration: showCompleted
+                            ? TextDecoration.lineThrough
+                            : TextDecoration.none,
+                        decorationColor: titleColor,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Wrap(
@@ -138,6 +125,12 @@ class TaskCard extends StatelessWidget {
                       runSpacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        if (showCompleted || showSkipped)
+                          _StatusBadge(
+                            label: statusLabel,
+                            isCompleted: showCompleted,
+                            isDark: isDark,
+                          ),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
@@ -172,6 +165,7 @@ class TaskCard extends StatelessWidget {
                   ],
                 ),
               ),
+              ?trailing,
             ],
           ),
         ),
@@ -312,13 +306,15 @@ class _MetaItem extends StatelessWidget {
       children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 4),
-        Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w500,
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
       ],
