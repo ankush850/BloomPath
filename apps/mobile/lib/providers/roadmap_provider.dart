@@ -180,18 +180,42 @@ class RoadmapNotifier extends Notifier<RoadmapState> {
   }
 
   /// Archives [pathwayId] while preserving its task subcollection.
-  Future<void> archivePathway(String pathwayId) async {
+  Future<void> archivePathway(String pathwayId) => _updateStatus(
+    pathwayId,
+    PathwayStatus.archived,
+    (service, uid) => service.archivePathway(uid, pathwayId),
+    'Could not archive pathway.',
+  );
+
+  /// Changes pause status without modifying tasks or historical progress.
+  Future<void> setPathwayPaused(String pathwayId, {required bool paused}) =>
+      _updateStatus(
+        pathwayId,
+        paused ? PathwayStatus.paused : PathwayStatus.active,
+        (service, uid) =>
+            service.setPathwayPaused(uid, pathwayId, paused: paused),
+        paused ? 'Could not pause pathway.' : 'Could not resume pathway.',
+      );
+
+  Future<void> _updateStatus(
+    String pathwayId,
+    PathwayStatus status,
+    Future<void> Function(PathwayPersistenceService, String) save,
+    String fallback,
+  ) async {
     final uid = _requireSignedInUid();
     final service = ref.read(firestoreServiceProvider);
+    final generation = _generation;
 
     state = state.copyWith(isMutating: true, clearError: true);
     try {
-      await service.archivePathway(uid, pathwayId);
+      await save(service, uid);
+      if (generation != _generation) return;
       final now = DateTime.now().toUtc();
       final updated = state.pathways
           .map(
             (item) => item.id == pathwayId
-                ? item.copyWith(status: PathwayStatus.archived, updatedAt: now)
+                ? item.copyWith(status: status, updatedAt: now)
                 : item,
           )
           .toList();
@@ -201,12 +225,10 @@ class RoadmapNotifier extends Notifier<RoadmapState> {
         clearError: true,
       );
     } catch (error) {
+      if (generation != _generation) rethrow;
       state = state.copyWith(
         isMutating: false,
-        errorMessage: _friendlyError(
-          error,
-          fallback: 'Could not archive pathway.',
-        ),
+        errorMessage: _friendlyError(error, fallback: fallback),
       );
       rethrow;
     }

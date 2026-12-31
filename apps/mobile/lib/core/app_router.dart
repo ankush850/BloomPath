@@ -8,6 +8,7 @@ import 'package:bloompath/features/explore/explore_screen.dart';
 import 'package:bloompath/features/onboarding/onboarding_screen.dart';
 import 'package:bloompath/features/profile/profile_screen.dart';
 import 'package:bloompath/features/progress/progress_screen.dart';
+import 'package:bloompath/features/roadmap/roadmap_detail_screen.dart';
 import 'package:bloompath/features/roadmap/roadmap_screen.dart';
 import 'package:bloompath/features/splash/splash_screen.dart';
 import 'package:bloompath/providers/auth_provider.dart';
@@ -47,6 +48,7 @@ String? authRedirect(
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final refresh = ValueNotifier<int>(0);
+  Uri? pendingPathway;
   ref.onDispose(refresh.dispose);
 
   ref.listen(authStateProvider, (_, _) => refresh.value++);
@@ -59,7 +61,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final authState = ref.read(authStateProvider);
       final onboardingComplete = ref.read(onboardingCompleteProvider);
-      return authRedirect(state.matchedLocation, authState, onboardingComplete);
+      final redirect = authRedirect(
+        state.matchedLocation,
+        authState,
+        onboardingComplete,
+      );
+      if (redirect != null && state.pathParameters.containsKey('pathwayId')) {
+        pendingPathway = state.uri;
+      }
+      if (redirect == '/dashboard' && pendingPathway != null) {
+        final destination = pendingPathway.toString();
+        pendingPathway = null;
+        return destination;
+      }
+      return redirect;
     },
     routes: [
       GoRoute(
@@ -97,6 +112,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/pathways',
                 builder: (context, state) => const RoadmapScreen(),
+                routes: [
+                  GoRoute(
+                    parentNavigatorKey: _rootNavigatorKey,
+                    path: ':pathwayId',
+                    name: 'pathway-detail',
+                    builder: (context, state) => RoadmapDetailScreen(
+                      pathwayId: state.pathParameters['pathwayId']!,
+                      highlightTaskId: state.uri.queryParameters['task'],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

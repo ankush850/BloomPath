@@ -29,6 +29,14 @@ bool shouldUseMockPersistence() {
 /// Lifecycle status of a persisted user pathway.
 enum PathwayStatus { active, paused, archived, completed }
 
+PathwayStatus _pauseStatus(Object? stored, bool paused) {
+  final current = parsePathwayStatus(stored is String ? stored : null);
+  if (current != PathwayStatus.active && current != PathwayStatus.paused) {
+    throw StateError('Only active or paused pathways can change pause status.');
+  }
+  return paused ? PathwayStatus.paused : PathwayStatus.active;
+}
+
 /// Parses a persisted status string safely, defaulting to [PathwayStatus.active].
 PathwayStatus parsePathwayStatus(String? raw) {
   switch (raw?.trim().toLowerCase()) {
@@ -131,6 +139,12 @@ abstract class PathwayPersistenceService {
   Stream<List<PersistedPathway>> watchPathways(String uid);
 
   Future<List<PersistedPathway>> fetchPathways(String uid);
+
+  Future<void> setPathwayPaused(
+    String uid,
+    String pathwayId, {
+    required bool paused,
+  });
 
   Future<void> archivePathway(String uid, String pathwayId);
 
@@ -475,6 +489,30 @@ class FirestoreService implements PathwayPersistenceService {
   }
 
   @override
+  Future<void> setPathwayPaused(
+    String uid,
+    String pathwayId, {
+    required bool paused,
+  }) async {
+    final cleanUid = uid.trim();
+    final cleanPathwayId = pathwayId.trim();
+    if (cleanUid.isEmpty || cleanPathwayId.isEmpty) {
+      throw ArgumentError('uid and pathwayId must not be empty.');
+    }
+
+    final pathway = _pathwaysRef(cleanUid).doc(cleanPathwayId);
+    await _db.runTransaction((transaction) async {
+      final snapshot = await transaction.get(pathway);
+      if (!snapshot.exists) throw StateError('Pathway no longer exists.');
+      final nextStatus = _pauseStatus(snapshot.data()?['status'], paused);
+      transaction.update(pathway, {
+        'status': nextStatus.name,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  @override
   Future<void> archivePathway(String uid, String pathwayId) async {
     final cleanUid = uid.trim();
     final cleanPathwayId = pathwayId.trim();
@@ -627,7 +665,25 @@ class MockFirestoreService implements PathwayPersistenceService {
   }
 
   @override
-  Future<void> archivePathway(String uid, String pathwayId) async {
+  Future<void> setPathwayPaused(
+    String uid,
+    String pathwayId, {
+    required bool paused,
+  }) => _updatePathwayStatus(
+    uid,
+    pathwayId,
+    (stored) => _pauseStatus(stored, paused),
+  );
+
+  @override
+  Future<void> archivePathway(String uid, String pathwayId) =>
+      _updatePathwayStatus(uid, pathwayId, (_) => PathwayStatus.archived);
+
+  Future<void> _updatePathwayStatus(
+    String uid,
+    String pathwayId,
+    PathwayStatus Function(Object? stored) nextStatus,
+  ) async {
     final cleanUid = uid.trim();
     final cleanPathwayId = pathwayId.trim();
     if (cleanUid.isEmpty || cleanPathwayId.isEmpty) {
@@ -641,7 +697,7 @@ class MockFirestoreService implements PathwayPersistenceService {
     for (final record in records) {
       final pathwayMap = record['pathway'];
       if (pathwayMap is Map && pathwayMap['id'] == cleanPathwayId) {
-        pathwayMap['status'] = PathwayStatus.archived.name;
+        pathwayMap['status'] = nextStatus(pathwayMap['status']).name;
         pathwayMap['updatedAt'] = nowIso;
         updated = true;
         break;

@@ -66,7 +66,7 @@ void main() {
     );
 
     test(
-      'start, archive, delete, and reload persistence for signed-in user',
+      'start, pause, resume, archive, delete, and reload for signed-in user',
       () async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
@@ -104,6 +104,14 @@ void main() {
         expect(afterStart.tasksForPathway(saved.id), hasLength(2));
         expect(afterStart.activeTasks, hasLength(2));
 
+        await container
+            .read(roadmapProvider.notifier)
+            .setPathwayPaused(saved.id, paused: true);
+        final afterPause = container.read(roadmapProvider);
+        expect(afterPause.activePathways, isEmpty);
+        expect(afterPause.activeTasks, isEmpty);
+        expect(afterPause.pausedPathways.single.allTasks, saved.allTasks);
+
         // Reload with a fresh ProviderContainer backed by same prefs.
         final reloadedAuth = MockAuthService(prefs: prefs);
         final reloadedContainer = ProviderContainer(
@@ -117,11 +125,22 @@ void main() {
 
         await reloadedContainer.read(authStateProvider.future);
         final reloadedState = await _waitUntilLoaded(reloadedContainer);
-        expect(reloadedState.activePathways, hasLength(1));
+        expect(reloadedState.pausedPathways.single.allTasks, saved.allTasks);
+        expect(reloadedState.activePathways, isEmpty);
+        await reloadedContainer
+            .read(roadmapProvider.notifier)
+            .setPathwayPaused(saved.id, paused: false);
+        final afterResume = reloadedContainer.read(roadmapProvider);
         expect(
-          reloadedState.activePathways.first.roadmap.title,
+          afterResume.activePathways.single.roadmap.title,
           'Hydration Habit',
         );
+        expect(afterResume.activeTasks, saved.allTasks);
+        final persisted = await container
+            .read(firestoreServiceProvider)
+            .fetchPathways(saved.uid);
+        expect(persisted.single.status, PathwayStatus.active);
+        expect(persisted.single.allTasks, saved.allTasks);
 
         // Archive keeps tasks intact while moving pathway out of activePathways.
         await reloadedContainer

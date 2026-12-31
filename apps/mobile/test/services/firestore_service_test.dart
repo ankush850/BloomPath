@@ -123,7 +123,7 @@ void main() {
     );
 
     test(
-      'watchPathways emits initial snapshot and live save/archive/delete updates',
+      'watchPathways emits save, pause, resume, archive and delete updates',
       () async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
@@ -148,12 +148,27 @@ void main() {
         expect(emissions.last, hasLength(1));
         expect(emissions.last.first.source, 'template');
         expect(emissions.last.first.isAiGenerated, isFalse);
+        final persistedTasks = emissions.last.single.allTasks;
+
+        await service.setPathwayPaused('alice', saved.id, paused: true);
+        await pumpEventQueue();
+        expect(emissions.last.single.status, PathwayStatus.paused);
+        expect(emissions.last.single.allTasks, persistedTasks);
+
+        await service.setPathwayPaused('alice', saved.id, paused: false);
+        await pumpEventQueue();
+        expect(emissions.last.single.status, PathwayStatus.active);
+        expect(emissions.last.single.allTasks, persistedTasks);
 
         await service.archivePathway('alice', saved.id);
         await pumpEventQueue();
 
         expect(emissions.last.first.status, PathwayStatus.archived);
         expect(emissions.last.first.taskCount, 3);
+        await expectLater(
+          service.setPathwayPaused('alice', saved.id, paused: false),
+          throwsStateError,
+        );
 
         await service.deletePathway('alice', saved.id);
         await pumpEventQueue();
