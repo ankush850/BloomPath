@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'pathway_task_edits.dart';
-import 'roadmap_detail_screen.dart';
 import 'widgets/pathway_pause_button.dart';
 
 class RoadmapScreen extends ConsumerWidget {
@@ -139,7 +138,7 @@ class _PathwayList extends ConsumerWidget {
                       key: const Key('empty_pathways_explore_button'),
                       onPressed: () {
                         ref.read(selectedTabIndexProvider.notifier).setIndex(1);
-                        GoRouter.maybeOf(context)?.go('/explore');
+                        context.go('/explore');
                       },
                       icon: const Icon(Icons.explore_outlined),
                       label: const Text('Browse Explore'),
@@ -166,12 +165,11 @@ class _PathwayCard extends ConsumerWidget {
     final roadmap = pathway.roadmap;
     final busy = ref.watch(roadmapProvider.select((state) => state.isMutating));
     final archived = pathway.status == PathwayStatus.archived;
-    final completed = pathway.status == PathwayStatus.completed;
-    final status = archived
-        ? 'Archived'
-        : completed
-        ? 'Completed'
-        : null;
+    final status = switch (pathway.status) {
+      PathwayStatus.archived => 'Archived',
+      PathwayStatus.completed => 'Completed',
+      _ => null,
+    };
     final origin = pathway.isAiGenerated
         ? 'Personalized AI'
         : 'Curated Template';
@@ -182,21 +180,10 @@ class _PathwayCard extends ConsumerWidget {
       ),
     );
 
-    void viewPlan() {
-      final router = GoRouter.maybeOf(context);
-      if (router != null) {
-        router.goNamed(
-          'pathway-detail',
-          pathParameters: {'pathwayId': pathway.id},
-        );
-      } else {
-        Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => RoadmapDetailScreen(pathwayId: pathway.id),
-          ),
-        );
-      }
-    }
+    void viewPlan() => context.goNamed(
+      'pathway-detail',
+      pathParameters: {'pathwayId': pathway.id},
+    );
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -323,31 +310,20 @@ class _PathwayCard extends ConsumerWidget {
       if (confirmed != true || !context.mounted) return;
     }
 
+    var message = delete ? 'Pathway deleted' : 'Pathway archived';
     try {
       if (delete) {
         await notifier.deletePathway(pathway.id);
       } else {
         await notifier.archivePathway(pathway.id);
       }
-      if (messenger.mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(delete ? 'Pathway deleted' : 'Pathway archived'),
-          ),
-        );
-      }
     } catch (_) {
-      if (messenger.mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              delete
-                  ? 'Could not delete pathway.'
-                  : 'Could not archive pathway.',
-            ),
-          ),
-        );
-      }
+      message = delete
+          ? 'Could not delete pathway.'
+          : 'Could not archive pathway.';
+    }
+    if (messenger.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(message)));
     }
   }
 }

@@ -22,31 +22,18 @@ class PathwayPauseButton extends ConsumerWidget {
           ? null
           : () async {
               final messenger = ScaffoldMessenger.of(context);
+              var message = paused ? 'Pathway resumed' : 'Pathway paused';
               try {
                 await ref
                     .read(roadmapProvider.notifier)
                     .setPathwayPaused(pathway.id, paused: !paused);
-                if (messenger.mounted) {
-                  messenger.showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        paused ? 'Pathway resumed' : 'Pathway paused',
-                      ),
-                    ),
-                  );
-                }
               } catch (_) {
-                if (messenger.mounted) {
-                  messenger.showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        paused
-                            ? 'Could not resume pathway.'
-                            : 'Could not pause pathway.',
-                      ),
-                    ),
-                  );
-                }
+                message = paused
+                    ? 'Could not resume pathway.'
+                    : 'Could not pause pathway.';
+              }
+              if (messenger.mounted) {
+                messenger.showSnackBar(SnackBar(content: Text(message)));
               }
             },
       icon: Icon(paused ? Icons.play_arrow_rounded : Icons.pause_rounded),

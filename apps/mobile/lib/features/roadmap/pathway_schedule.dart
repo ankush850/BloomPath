@@ -6,14 +6,23 @@ const _weekdays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 final _weekRange = RegExp(r'^(\d+)\s*(?:[-–]\s*(\d+))?$');
 
 class PathwaySchedule {
-  PathwaySchedule(PersistedPathway pathway, DateTime date)
-    : this._(pathway, date.toLocal(), pathway.createdAt.toLocal());
+  factory PathwaySchedule(PersistedPathway pathway, DateTime date) {
+    final today = date.toLocal();
+    final week = _weekNumber(pathway.createdAt.toLocal(), today);
+    return PathwaySchedule._(
+      week,
+      _findPhase(pathway, week),
+      _weekdays[today.weekday - 1],
+      pathway.roadmap.weeklySchedule,
+    );
+  }
 
-  PathwaySchedule._(PersistedPathway pathway, DateTime today, DateTime start)
-    : week = _weekNumber(start, today),
-      _day = _weekdays[today.weekday - 1],
-      _weeklySchedule = pathway.roadmap.weeklySchedule,
-      phaseIndex = _findPhase(pathway, _weekNumber(start, today));
+  PathwaySchedule._(
+    this.week,
+    this.phaseIndex,
+    this._day,
+    this._weeklySchedule,
+  );
 
   final int week;
   final int? phaseIndex;

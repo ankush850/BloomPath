@@ -72,29 +72,28 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
   @override
   void initState() {
     super.initState();
-    final target = _findHighlightedTask();
-    if (target == null) return;
+    if (widget.highlightTaskId?.isNotEmpty != true) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final tile = _highlightedTile.currentContext;
       if (!mounted || tile == null) return;
       await Scrollable.ensureVisible(tile, alignment: 0.35);
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      final task = widget
-          .pathway
-          .roadmap
-          .phases[target.phaseIndex]
-          .tasks[target.taskIndex];
-      _openTask(task, target);
+      if (_findHighlightedTask() case final target?) {
+        _openTask(target.task, target.key);
+      }
     });
   }
 
-  PathwayTaskKey? _findHighlightedTask() {
+  ({Task task, PathwayTaskKey key})? _findHighlightedTask() {
     final taskId = widget.highlightTaskId;
     if (taskId == null || taskId.isEmpty) return null;
     for (final (phaseIndex, phase) in widget.pathway.roadmap.phases.indexed) {
       for (final (taskIndex, task) in phase.tasks.indexed) {
         if (task.taskId == taskId) {
-          return pathwayTaskKey(widget.pathway.id, phaseIndex, taskIndex, task);
+          return (
+            task: task,
+            key: pathwayTaskKey(widget.pathway.id, phaseIndex, taskIndex, task),
+          );
         }
       }
     }
@@ -118,7 +117,7 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final edits = ref.watch(pathwayTaskEditsProvider);
-    final target = _findHighlightedTask();
+    final target = _findHighlightedTask()?.key;
     final total = pathway.taskCount;
     final schedule = PathwaySchedule(pathway, DateTime.now());
     final currentPhase = schedule.phaseIndex;
