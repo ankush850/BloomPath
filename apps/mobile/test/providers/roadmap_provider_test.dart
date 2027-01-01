@@ -50,6 +50,13 @@ Future<RoadmapState> _waitUntilLoaded(ProviderContainer container) async {
   return container.read(roadmapProvider);
 }
 
+class _DelayedPauseService extends MockFirestoreService {
+  final pending = Completer<void>();
+
+  @override
+  Future<void> pausePathway(String uid, String pathwayId) => pending.future;
+}
+
 void main() {
   group('roadmapProvider & firestoreServiceProvider', () {
     test(
@@ -141,6 +148,155 @@ void main() {
         final afterDelete = reloadedContainer.read(roadmapProvider);
         expect(afterDelete.pathways, isEmpty);
         expect(afterDelete.tasksForPathway(saved.id), isEmpty);
+      },
+    );
+
+    test(
+      'pause and resume filter dashboard tasks without losing progress or reminders',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final container = ProviderContainer(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            authStateProvider.overrideWith(
+              (ref) => Stream.value(const AuthUser(id: 'alice')),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(authStateProvider.future);
+        await _waitUntilLoaded(container);
+        final notifier = container.read(roadmapProvider.notifier);
+        RoadmapState read() => container.read(roadmapProvider);
+        final saved = await notifier.startPathway(
+          _fixtureRoadmap('tea', 'Tea break'),
+        );
+        final other = await notifier.startPathway(
+          _fixtureRoadmap('water', 'Water'),
+        );
+        await notifier.setTaskStatus(
+          saved.id,
+          0,
+          0,
+          completed: true,
+          skipped: false,
+        );
+        await notifier.setReminderTime(saved.id, 0, 0, '08:30');
+        final tasks = read().tasksForPathway(saved.id);
+        expect(tasks.first.completedAt, isNotNull);
+        expect(tasks.first.customReminderTime, '08:30');
+
+        await notifier.pausePathway(saved.id);
+        expect(read().activeTasks, other.allTasks);
+        await notifier.refresh();
+        final paused = read().pausedPathways.single;
+        expect(paused.allTasks, tasks);
+        expect(paused.completedTaskCount, 1);
+        expect(paused.createdAt, saved.createdAt);
+        expect(read().activePathways.single.id, other.id);
+
+        await notifier.resumePathway(saved.id);
+        expect(read().pausedPathways, isEmpty);
+        expect(read().activeTasks, containsAll(tasks));
+        expect(read().pathwayById(saved.id)!.completedTaskCount, 1);
+
+        await notifier.setTaskStatus(
+          saved.id,
+          0,
+          0,
+          completed: false,
+          skipped: true,
+        );
+        await notifier.refresh();
+        final skipped = read().tasksForPathway(saved.id).first;
+        expect(skipped.isSkipped, isTrue);
+        expect(skipped.completedAt, isNull);
+        expect(read().pathwayById(saved.id)!.completedTaskCount, 0);
+        await notifier.setTaskStatus(
+          saved.id,
+          0,
+          0,
+          completed: false,
+          skipped: false,
+        );
+        expect(
+          read().tasksForPathway(saved.id).first,
+          saved.allTasks.first.copyWith(customReminderTime: '08:30'),
+        );
+      },
+    );
+
+    test(
+      'failed pause releases the write lock and keeps the last saved state',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final service = _DelayedPauseService();
+        addTearDown(service.dispose);
+        final saved = await service.saveRoadmap(
+          'alice',
+          _fixtureRoadmap('water', 'Water'),
+        );
+        final container = ProviderContainer(
+          overrides: [
+            firestoreServiceProvider.overrideWithValue(service),
+            authStateProvider.overrideWith(
+              (ref) => Stream.value(const AuthUser(id: 'alice')),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(authStateProvider.future);
+        await _waitUntilLoaded(container);
+        final notifier = container.read(roadmapProvider.notifier);
+        final result = notifier.pausePathway(saved.id);
+        expect(container.read(roadmapProvider).isMutating, isTrue);
+        await expectLater(notifier.deletePathway(saved.id), throwsStateError);
+        service.pending.completeError(Exception('offline'));
+        await expectLater(result, throwsException);
+        final failed = container.read(roadmapProvider);
+        expect(failed.isMutating, isFalse);
+        expect(failed.errorMessage, 'Could not pause pathway.');
+        expect(failed.activePathways.single, saved);
+        await notifier.archivePathway(saved.id);
+        expect(container.read(roadmapProvider).errorMessage, isNull);
+      },
+    );
+
+    test(
+      'a delayed error from a previous session never reaches the next user',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final service = _DelayedPauseService();
+        addTearDown(service.dispose);
+        final auth = StreamController<AuthUser?>();
+        addTearDown(auth.close);
+        final saved = await service.saveRoadmap(
+          'alice',
+          _fixtureRoadmap('water', 'Water'),
+        );
+        final container = ProviderContainer(
+          overrides: [
+            firestoreServiceProvider.overrideWithValue(service),
+            authStateProvider.overrideWith((ref) => auth.stream),
+          ],
+        );
+        addTearDown(container.dispose);
+        auth.add(const AuthUser(id: 'alice'));
+        await container.read(authStateProvider.future);
+        container.listen(roadmapProvider, (_, _) {});
+        await _waitUntilLoaded(container);
+        final result = container
+            .read(roadmapProvider.notifier)
+            .pausePathway(saved.id);
+        auth.add(const AuthUser(id: 'bob'));
+        await pumpEventQueue();
+        service.pending.completeError(Exception('offline'));
+        await expectLater(result, throwsException);
+        final state = container.read(roadmapProvider);
+        expect(state.errorMessage, isNull);
+        expect(state.pathways, isEmpty);
+        expect(state.isMutating, isFalse);
       },
     );
 

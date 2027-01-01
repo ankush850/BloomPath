@@ -3,397 +3,556 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:bloompath/core/constants/app_spacing.dart';
-import 'package:bloompath/features/explore/template_detail_sheet.dart';
+import 'package:bloompath/core/utils/progress.dart';
+import 'package:bloompath/features/roadmap/roadmap_detail_screen.dart';
+import 'package:bloompath/features/roadmap/widgets/pathway_controls.dart';
+import 'package:bloompath/models/roadmap.dart';
 import 'package:bloompath/providers/navigation_provider.dart';
 import 'package:bloompath/providers/roadmap_provider.dart';
+import 'package:bloompath/providers/template_provider.dart';
 import 'package:bloompath/services/firestore_service.dart';
 
-/// Displays active, paused, and archived pathways persisted for the user.
-class RoadmapScreen extends ConsumerWidget {
+enum _Section {
+  active('Active'),
+  paused('Paused'),
+  history('Completed / Archived');
+
+  const _Section(this.label);
+  final String label;
+}
+
+/// The shell supplies the app bar and navigation. Keep the selection local to
+/// this tab so that returning from a plan restores the same list.
+class RoadmapScreen extends ConsumerStatefulWidget {
   const RoadmapScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final roadmapState = ref.watch(roadmapProvider);
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-
-    if (roadmapState.isLoading && roadmapState.pathways.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
-    if (roadmapState.errorMessage != null && roadmapState.pathways.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: AppSpacing.screenPadding,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline, size: 48, color: colorScheme.error),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                roadmapState.errorMessage!,
-                style: textTheme.bodyMedium,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: AppSpacing.md),
-              FilledButton.tonal(
-                onPressed: () => ref.read(roadmapProvider.notifier).refresh(),
-                child: const Text('Retry'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (roadmapState.pathways.isEmpty) {
-      return Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.route_outlined, size: 56, color: colorScheme.primary),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                'No pathways started yet',
-                style: textTheme.headlineSmall,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                'Explore curated routines or generate a custom pathway to track your multi-week habits here.',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              FilledButton.tonalIcon(
-                key: const Key('empty_pathways_explore_button'),
-                onPressed: () {
-                  ref.read(selectedTabIndexProvider.notifier).setIndex(1);
-                  GoRouter.maybeOf(context)?.go('/explore');
-                },
-                icon: const Icon(Icons.explore_outlined),
-                label: const Text('Browse Explore'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final active = roadmapState.activePathways;
-    final paused = roadmapState.pausedPathways;
-    final archived = roadmapState.archivedPathways;
-    final completed = roadmapState.completedPathways;
-
-    return RefreshIndicator(
-      onRefresh: () => ref.read(roadmapProvider.notifier).refresh(),
-      child: ListView(
-        padding: AppSpacing.screenPadding,
-        children: [
-          if (active.isNotEmpty) ...[
-            _SectionHeading(title: 'Active', count: active.length),
-            const SizedBox(height: AppSpacing.sm),
-            ...active.map(
-              (pathway) => Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.sm + 4),
-                child: _PersistedPathwayCard(
-                  pathway: pathway,
-                  isBusy: roadmapState.isMutating,
-                ),
-              ),
-            ),
-          ],
-          if (paused.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.sm),
-            _SectionHeading(title: 'Paused', count: paused.length),
-            const SizedBox(height: AppSpacing.sm),
-            ...paused.map(
-              (pathway) => Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.sm + 4),
-                child: _PersistedPathwayCard(
-                  pathway: pathway,
-                  isBusy: roadmapState.isMutating,
-                ),
-              ),
-            ),
-          ],
-          if (completed.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.sm),
-            _SectionHeading(title: 'Completed', count: completed.length),
-            const SizedBox(height: AppSpacing.sm),
-            ...completed.map(
-              (pathway) => Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.sm + 4),
-                child: _PersistedPathwayCard(
-                  pathway: pathway,
-                  isBusy: roadmapState.isMutating,
-                ),
-              ),
-            ),
-          ],
-          if (archived.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.sm),
-            _SectionHeading(title: 'Archived', count: archived.length),
-            const SizedBox(height: AppSpacing.sm),
-            ...archived.map(
-              (pathway) => Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.sm + 4),
-                child: _PersistedPathwayCard(
-                  pathway: pathway,
-                  isBusy: roadmapState.isMutating,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  ConsumerState<RoadmapScreen> createState() => _RoadmapScreenState();
 }
 
-class _SectionHeading extends StatelessWidget {
-  const _SectionHeading({required this.title, required this.count});
+class _RoadmapScreenState extends ConsumerState<RoadmapScreen> {
+  late _Section _section = _dashboardSection();
 
-  final String title;
-  final int count;
+  _Section _dashboardSection() {
+    final state = ref.read(roadmapProvider);
+    return state.activePathways.isEmpty && state.pausedPathways.isNotEmpty
+        ? _Section.paused
+        : _Section.active;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Row(
-      children: [
-        Text(
-          title,
-          style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(width: AppSpacing.xs),
-        Text(
-          '($count)',
-          style: textTheme.labelMedium?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PersistedPathwayCard extends ConsumerWidget {
-  const _PersistedPathwayCard({required this.pathway, required this.isBusy});
-
-  final PersistedPathway pathway;
-  final bool isBusy;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(roadmapProvider);
+    // Dashboard links must also select the right list on a retained tab.
+    ref.listen(selectedTabIndexProvider, (previous, next) {
+      if (previous == 0 && next == 2) {
+        setState(() => _section = _dashboardSection());
+      }
+    });
+    // The shell keeps this tab alive while a new plan starts in Explore.
+    ref.listen(roadmapProvider, (previous, next) {
+      if (_section == _Section.active ||
+          previous == null ||
+          previous.isLoading) {
+        return;
+      }
+      final first = next.pathways.firstOrNull;
+      if (first != null &&
+          first.status == PathwayStatus.active &&
+          previous.pathwayById(first.id) == null) {
+        setState(() => _section = _Section.active);
+      }
+    });
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final textTheme = theme.textTheme;
-    final roadmap = pathway.roadmap;
-    final isArchived = pathway.status == PathwayStatus.archived;
+    final colors = theme.colorScheme;
+    final error = state.loadError;
+    if (state.pathways.isEmpty) {
+      if (state.isLoading) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      if (error != null) {
+        return Center(
+          child: SingleChildScrollView(
+            padding: AppSpacing.screenPadding,
+            child: Column(
+              children: [
+                Icon(Icons.cloud_off_outlined, size: 48, color: colors.error),
+                const SizedBox(height: AppSpacing.md),
+                Text(error, textAlign: TextAlign.center),
+                const SizedBox(height: AppSpacing.md),
+                FilledButton.tonal(
+                  onPressed: ref.read(roadmapProvider.notifier).refresh,
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    }
 
-    return Card(
-      key: Key('persisted_pathway_${pathway.id}'),
-      child: Padding(
-        padding: AppSpacing.cardPadding,
+    final groups = {
+      _Section.active: state.activePathways,
+      _Section.paused: state.pausedPathways,
+      _Section.history: [...state.completedPathways, ...state.archivedPathways],
+    };
+    final items = groups[_section]!;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: AppSpacing.xs + 2,
-              runSpacing: AppSpacing.xs,
-              children: [
-                _BadgePill(
-                  icon: pathway.isAiGenerated
-                      ? Icons.auto_awesome_rounded
-                      : Icons.verified_outlined,
-                  label: pathway.isAiGenerated
-                      ? 'Personalized AI'
-                      : 'Curated Template',
-                  backgroundColor: pathway.isAiGenerated
-                      ? colorScheme.primaryContainer
-                      : colorScheme.secondaryContainer,
-                  foregroundColor: pathway.isAiGenerated
-                      ? colorScheme.onPrimaryContainer
-                      : colorScheme.onSecondaryContainer,
-                ),
-                _BadgePill(
-                  icon: Icons.schedule_rounded,
-                  label: '${roadmap.estimatedDurationWeeks} week plan',
-                  backgroundColor: colorScheme.surfaceContainer,
-                  foregroundColor: colorScheme.onSurfaceVariant,
-                ),
-                _BadgePill(
-                  label: _statusLabel(pathway.status),
-                  backgroundColor: isArchived
-                      ? colorScheme.surfaceContainerHigh
-                      : colorScheme.surfaceContainer,
-                  foregroundColor: colorScheme.onSurfaceVariant,
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Text(roadmap.title, style: textTheme.titleMedium),
-            if (roadmap.description.trim().isNotEmpty) ...[
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                roadmap.description.trim(),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
+            Container(
+              margin: AppSpacing.screenPadding,
+              padding: const EdgeInsets.all(AppSpacing.xs),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainer,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+              ),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final section in _Section.values)
+                      Expanded(
+                        flex: section == _Section.history ? 2 : 1,
+                        child: _StatusTab(
+                          section: section,
+                          count: groups[section]!.length,
+                          selected: _section == section,
+                          onTap: () => setState(() => _section = section),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-            ],
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              '${pathway.taskCount} ${pathway.taskCount == 1 ? 'task' : 'tasks'} · '
-              '${roadmap.phases.length} ${roadmap.phases.length == 1 ? 'phase' : 'phases'}',
-              style: textTheme.labelMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
             ),
-            const SizedBox(height: AppSpacing.sm),
-            Wrap(
-              spacing: AppSpacing.sm,
-              runSpacing: AppSpacing.xs,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => _openPlanSheet(context),
-                  icon: const Icon(Icons.list_alt_rounded, size: 18),
-                  label: const Text('View Plan'),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: ref.read(roadmapProvider.notifier).refresh,
+                child: CustomScrollView(
+                  key: PageStorageKey(_section),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    if (error != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(child: Text(error)),
+                              TextButton(
+                                onPressed: ref
+                                    .read(roadmapProvider.notifier)
+                                    .refresh,
+                                child: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    if (items.isEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: _EmptySection(section: _section),
+                      )
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                        ),
+                        sliver: SliverList.builder(
+                          itemCount: items.length,
+                          itemBuilder: (context, index) => Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: AppSpacing.md,
+                            ),
+                            child: _PathwayCard(
+                              pathway: items[index],
+                              busy: state.isMutating,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-                if (!isArchived)
-                  TextButton.icon(
-                    key: Key('archive_pathway_${pathway.id}'),
-                    onPressed: isBusy ? null : () => _archive(context, ref),
-                    icon: const Icon(Icons.archive_outlined, size: 18),
-                    label: const Text('Archive'),
-                  ),
-                TextButton.icon(
-                  key: Key('delete_pathway_${pathway.id}'),
-                  onPressed: isBusy ? null : () => _delete(context, ref),
-                  icon: Icon(
-                    Icons.delete_outline_rounded,
-                    size: 18,
-                    color: colorScheme.error,
-                  ),
-                  label: Text(
-                    'Delete',
-                    style: TextStyle(color: colorScheme.error),
-                  ),
-                ),
-              ],
+              ),
             ),
           ],
         ),
       ),
     );
   }
-
-  void _openPlanSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (context) => SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          0,
-          AppSpacing.lg,
-          AppSpacing.lg,
-        ),
-        child: RoadmapPlanDetails(roadmap: pathway.roadmap),
-      ),
-    );
-  }
-
-  Future<void> _archive(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await ref.read(roadmapProvider.notifier).archivePathway(pathway.id);
-      messenger.showSnackBar(
-        SnackBar(content: Text('Archived "${pathway.roadmap.title}"')),
-      );
-    } catch (_) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Could not archive pathway.')),
-      );
-    }
-  }
-
-  Future<void> _delete(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await ref.read(roadmapProvider.notifier).deletePathway(pathway.id);
-      messenger.showSnackBar(
-        SnackBar(content: Text('Deleted "${pathway.roadmap.title}"')),
-      );
-    } catch (_) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Could not delete pathway.')),
-      );
-    }
-  }
-
-  static String _statusLabel(PathwayStatus status) => switch (status) {
-    PathwayStatus.active => 'Active',
-    PathwayStatus.paused => 'Paused',
-    PathwayStatus.archived => 'Archived',
-    PathwayStatus.completed => 'Completed',
-  };
 }
 
-class _BadgePill extends StatelessWidget {
-  const _BadgePill({
-    this.icon,
-    required this.label,
-    required this.backgroundColor,
-    required this.foregroundColor,
+class _StatusTab extends StatelessWidget {
+  const _StatusTab({
+    required this.section,
+    required this.count,
+    required this.selected,
+    required this.onTap,
   });
 
-  final IconData? icon;
-  final String label;
-  final Color backgroundColor;
-  final Color foregroundColor;
+  final _Section section;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm + 2,
-        vertical: AppSpacing.xs,
-      ),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 13, color: foregroundColor),
-            const SizedBox(width: AppSpacing.xs),
-          ],
-          Text(
-            label,
-            style: textTheme.labelSmall?.copyWith(
-              color: foregroundColor,
-              fontWeight: FontWeight.w600,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final foreground = selected ? colors.onPrimary : colors.onSurfaceVariant;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? colors.primary : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: Key('tab_${section.name}'),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.all(AppSpacing.xs),
+            alignment: Alignment.center,
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.xs,
+              children: [
+                SizedBox(
+                  // Stack all counters together at larger text sizes.
+                  width: MediaQuery.textScalerOf(context).scale(12) > 14
+                      ? double.infinity
+                      : null,
+                  child: Text(
+                    section.label,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 3,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: foreground.withValues(alpha: 0.12),
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptySection extends ConsumerWidget {
+  const _EmptySection({required this.section});
+
+  final _Section section;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final (icon, title, body) = switch (section) {
+      _Section.active => (
+        Icons.spa_outlined,
+        'No active pathways',
+        'Start a routine in Explore or resume a paused pathway.',
+      ),
+      _Section.paused => (
+        Icons.pause_circle_outline,
+        'No paused pathways',
+        'When you need a break, pause an active pathway without losing your progress.',
+      ),
+      _Section.history => (
+        Icons.inventory_2_outlined,
+        'No completed or archived pathways',
+        'You can revisit past plans and their milestones here.',
+      ),
+    };
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          CircleAvatar(
+            radius: 36,
+            backgroundColor: colors.primaryContainer,
+            child: Icon(icon, size: 36, color: colors.onPrimaryContainer),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineSmall,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            body,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          if (section == _Section.active) ...[
+            const SizedBox(height: AppSpacing.lg),
+            FilledButton.icon(
+              key: const Key('empty_pathways_explore_button'),
+              onPressed: () {
+                ref.read(selectedTabIndexProvider.notifier).setIndex(1);
+                GoRouter.maybeOf(context)?.go('/explore');
+              },
+              icon: const Icon(Icons.explore_outlined),
+              label: const Text('Browse Explore'),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+class _PathwayCard extends ConsumerWidget {
+  const _PathwayCard({required this.pathway, required this.busy});
+
+  final PersistedPathway pathway;
+  final bool busy;
+
+  void _open(BuildContext context) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push('/pathways/${Uri.encodeComponent(pathway.id)}');
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RoadmapDetailScreen(pathwayId: pathway.id),
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
+    final colors = Theme.of(context).colorScheme;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: Theme.of(context).cardTheme.color,
+        scrollable: true,
+        icon: Icon(Icons.delete_outline_rounded, color: colors.error),
+        title: const Text('Delete pathway?'),
+        content: Text(
+          '“${pathway.roadmap.title}” and all its tasks and progress will be permanently deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm_delete'),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.error,
+              foregroundColor: colors.onError,
+            ),
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await runPathwayAction(
+      context,
+      () => ref.read(roadmapProvider.notifier).deletePathway(pathway.id),
+      success: 'Pathway deleted.',
+      failure: 'Could not delete pathway.',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final text = theme.textTheme;
+    final roadmap = pathway.roadmap;
+    final weeks = roadmap.estimatedDurationWeeks;
+    final category =
+        exploreCategoryLabels[roadmap.categoryType] ?? roadmap.category;
+    final progress = pathway.progress;
+    final percent = progressPercent(progress);
+    final icon = switch (roadmap.categoryType) {
+      RoadmapCategory.fitness => Icons.directions_run_rounded,
+      RoadmapCategory.hydration => Icons.water_drop_outlined,
+      RoadmapCategory.sleep => Icons.dark_mode_outlined,
+      RoadmapCategory.study => Icons.menu_book_rounded,
+      RoadmapCategory.nutrition => Icons.restaurant_rounded,
+      RoadmapCategory.mental => Icons.self_improvement_rounded,
+      RoadmapCategory.eyecare => Icons.visibility_outlined,
+      _ => Icons.spa_outlined,
+    };
+    return Card(
+      key: Key('persisted_pathway_${pathway.id}'),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _open(context),
+        child: Padding(
+          padding: AppSpacing.cardPadding,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 20,
+                    backgroundColor: colors.primaryContainer,
+                    child: Icon(
+                      icon,
+                      color: colors.onPrimaryContainer,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm + 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          category,
+                          style: text.labelLarge?.copyWith(
+                            color: colors.primary,
+                          ),
+                        ),
+                        Text(
+                          '${pathway.isAiGenerated ? 'Personalized AI' : 'Curated'} · $weeks ${weeks == 1 ? 'week' : 'weeks'}',
+                          style: text.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!pathway.status.isEditable)
+                    Text(
+                      pathway.statusLabel,
+                      style: text.labelMedium?.copyWith(color: colors.primary),
+                    ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm + 4),
+              Text(
+                roadmap.title,
+                style: text.headlineSmall,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (roadmap.description.trim().isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  roadmap.description.trim(),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      pathway.taskSummary,
+                      style: text.labelMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    percent,
+                    style: text.labelLarge?.copyWith(color: colors.primary),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              LinearProgressIndicator(
+                value: progress,
+                semanticsLabel: 'Pathway progress',
+                semanticsValue: percent,
+                minHeight: 6,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
+                backgroundColor: colors.surfaceContainerHigh,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton(
+                    key: Key('view_plan_${pathway.id}'),
+                    onPressed: () => _open(context),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    child: const Text('View Plan'),
+                  ),
+                  if (pathway.status.isEditable)
+                    PathwayPauseButton(pathway: pathway),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (pathway.status != PathwayStatus.archived)
+                        IconButton(
+                          key: Key('archive_pathway_${pathway.id}'),
+                          tooltip: 'Archive',
+                          color: colors.onSurfaceVariant,
+                          icon: const Icon(Icons.archive_outlined),
+                          onPressed: busy
+                              ? null
+                              : () => runPathwayAction(
+                                  context,
+                                  () => ref
+                                      .read(roadmapProvider.notifier)
+                                      .archivePathway(pathway.id),
+                                  success: 'Pathway archived.',
+                                  failure: 'Could not archive pathway.',
+                                ),
+                        ),
+                      IconButton(
+                        key: Key('delete_pathway_${pathway.id}'),
+                        tooltip: 'Delete',
+                        color: colors.error,
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        onPressed: busy
+                            ? null
+                            : () => _confirmDelete(context, ref),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

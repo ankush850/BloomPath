@@ -14,7 +14,9 @@ class Task {
     this.equipmentNeeded = const <String>[],
     this.customReminderTime,
     this.completedAt,
+    this.skippedAt,
     this.isCompleted = false,
+    this.isSkipped = false,
     this.safetyNote,
     this.sets,
     this.repetitions,
@@ -35,7 +37,9 @@ class Task {
   final List<String> equipmentNeeded;
   final String? customReminderTime;
   final DateTime? completedAt;
+  final DateTime? skippedAt;
   final bool isCompleted;
+  final bool isSkipped;
   final String? safetyNote;
   final int? sets;
   final int? repetitions;
@@ -62,7 +66,9 @@ class Task {
       equipmentNeeded: _asStringList(rawEquipment),
       customReminderTime: _asNullableString(json['customReminderTime']),
       completedAt: completedAt,
+      skippedAt: _parseDateTime(json['skippedAt']),
       isCompleted: json['isCompleted'] as bool? ?? completedAt != null,
+      isSkipped: json['isSkipped'] == true,
       safetyNote: _asNullableString(json['safetyNote'] ?? json['safetyNotes']),
       sets: _asInt(json['sets']),
       repetitions: _asInt(json['repetitions']),
@@ -86,7 +92,9 @@ class Task {
       'equipmentNeeded': List<String>.from(equipmentNeeded),
       if (customReminderTime != null) 'customReminderTime': customReminderTime,
       if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
+      if (skippedAt != null) 'skippedAt': skippedAt!.toIso8601String(),
       'isCompleted': isCompleted,
+      if (isSkipped) 'isSkipped': true,
       if (safetyNote != null) 'safetyNote': safetyNote,
       if (sets != null) 'sets': sets,
       if (repetitions != null) 'repetitions': repetitions,
@@ -113,7 +121,10 @@ class Task {
     bool clearCustomReminderTime = false,
     DateTime? completedAt,
     bool clearCompletedAt = false,
+    DateTime? skippedAt,
+    bool clearSkippedAt = false,
     bool? isCompleted,
+    bool? isSkipped,
     String? safetyNote,
     int? sets,
     int? repetitions,
@@ -140,7 +151,9 @@ class Task {
           ? null
           : (customReminderTime ?? this.customReminderTime),
       completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
+      skippedAt: clearSkippedAt ? null : (skippedAt ?? this.skippedAt),
       isCompleted: isCompleted ?? this.isCompleted,
+      isSkipped: isSkipped ?? this.isSkipped,
       safetyNote: safetyNote ?? this.safetyNote,
       sets: sets ?? this.sets,
       repetitions: repetitions ?? this.repetitions,
@@ -166,7 +179,9 @@ class Task {
         listEquals(other.equipmentNeeded, equipmentNeeded) &&
         other.customReminderTime == customReminderTime &&
         other.completedAt == completedAt &&
+        other.skippedAt == skippedAt &&
         other.isCompleted == isCompleted &&
+        other.isSkipped == isSkipped &&
         other.safetyNote == safetyNote &&
         other.sets == sets &&
         other.repetitions == repetitions &&
@@ -189,7 +204,9 @@ class Task {
     Object.hashAll(equipmentNeeded),
     customReminderTime,
     completedAt,
+    skippedAt,
     isCompleted,
+    isSkipped,
     safetyNote,
     sets,
     repetitions,

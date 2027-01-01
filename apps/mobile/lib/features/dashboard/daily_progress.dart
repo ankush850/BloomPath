@@ -1,3 +1,4 @@
+import 'package:bloompath/core/utils/progress.dart';
 import 'package:flutter/material.dart';
 
 class DailyProgress extends StatelessWidget {
@@ -16,7 +17,7 @@ class DailyProgress extends StatelessWidget {
     final handled = done + skipped;
     final remaining = total - handled;
     final ratio = total == 0 ? 0.0 : handled / total;
-    final percent = '${(ratio * 100).round()}%';
+    final percent = progressPercent(ratio);
     final large = MediaQuery.textScalerOf(context).scale(16) > 19;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero

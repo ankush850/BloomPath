@@ -27,7 +27,14 @@ bool shouldUseMockPersistence() {
 }
 
 /// Lifecycle status of a persisted user pathway.
-enum PathwayStatus { active, paused, archived, completed }
+enum PathwayStatus {
+  active,
+  paused,
+  archived,
+  completed;
+
+  bool get isEditable => this == active || this == paused;
+}
 
 /// Parses a persisted status string safely, defaulting to [PathwayStatus.active].
 PathwayStatus parsePathwayStatus(String? raw) {
@@ -76,10 +83,13 @@ class PersistedPathway {
   List<Task> get allTasks =>
       List<Task>.unmodifiable(roadmap.phases.expand((phase) => phase.tasks));
 
-  int get taskCount => allTasks.length;
+  int get taskCount =>
+      roadmap.phases.fold(0, (total, phase) => total + phase.tasks.length);
 
-  int get completedTaskCount =>
-      allTasks.where((task) => task.isCompleted).length;
+  int get completedTaskCount => roadmap.phases
+      .expand((phase) => phase.tasks)
+      .where((task) => task.isCompleted)
+      .length;
 
   PersistedPathway copyWith({
     String? id,
@@ -135,6 +145,100 @@ abstract class PathwayPersistenceService {
   Future<void> archivePathway(String uid, String pathwayId);
 
   Future<void> deletePathway(String uid, String pathwayId);
+}
+
+/// Adapters that support editing an existing pathway extend this contract.
+/// Save-only clients can keep implementing [PathwayPersistenceService].
+abstract class EditablePathwayService implements PathwayPersistenceService {
+  Future<void> pausePathway(String uid, String pathwayId) =>
+      _updateStatus(uid, pathwayId, PathwayStatus.paused);
+
+  Future<void> resumePathway(String uid, String pathwayId) =>
+      _updateStatus(uid, pathwayId, PathwayStatus.active);
+
+  @override
+  Future<void> archivePathway(String uid, String pathwayId) =>
+      _updateStatus(uid, pathwayId, PathwayStatus.archived);
+
+  Future<void> _updateStatus(
+    String uid,
+    String pathwayId,
+    PathwayStatus status,
+  );
+
+  Future<Task> editTask(
+    String uid,
+    String pathwayId,
+    int phaseIndex,
+    int taskIndex,
+    TaskEdit edit,
+  );
+}
+
+extension PathwayEdits on PathwayPersistenceService {
+  EditablePathwayService get editor {
+    final service = this;
+    if (service is EditablePathwayService) return service;
+    throw UnsupportedError('This service does not support pathway edits.');
+  }
+
+  Future<void> pausePathway(String uid, String pathwayId) =>
+      editor.pausePathway(uid, pathwayId);
+
+  Future<void> resumePathway(String uid, String pathwayId) =>
+      editor.resumePathway(uid, pathwayId);
+}
+
+/// A reminder edit must never overwrite a concurrent completion (or vice versa).
+class TaskEdit {
+  TaskEdit.status({required bool completed, required bool skipped})
+    : _fields = {'isCompleted': completed, 'isSkipped': skipped} {
+    if (completed && skipped) {
+      throw ArgumentError('A completed task cannot also be skipped.');
+    }
+  }
+
+  TaskEdit.reminder(String time) : _fields = {'customReminderTime': time} {
+    if (!RegExp(r'^([01][0-9]|2[0-3]):[0-5][0-9]$').hasMatch(time)) {
+      throw ArgumentError('Expected a reminder time in HH:mm format.');
+    }
+  }
+
+  final Map<String, dynamic> _fields;
+
+  Map<String, dynamic> _changes(Task current, DateTime now) => {
+    ..._fields,
+    if (_fields['isCompleted'] case final bool done)
+      'completedAt': done
+          ? (current.completedAt ?? now).toIso8601String()
+          : null,
+    if (_fields['isSkipped'] case final bool skipped)
+      'skippedAt': skipped ? now.toIso8601String() : null,
+  };
+}
+
+void _requireEditable(Map<String, dynamic> data) {
+  final status = parsePathwayStatus(data['status'] as String?);
+  if (!status.isEditable) {
+    throw StateError('Only active and paused pathways can be edited.');
+  }
+}
+
+// Template task IDs can be blank or repeated. The parent holds the unique
+// Firestore document IDs, while the local mirror stores the same orderIndex.
+({String docId, int orderIndex}) _taskLocation(
+  Map<String, dynamic> data,
+  int phaseIndex,
+  int taskIndex,
+) {
+  _requireEditable(data);
+  final phases = data['phases'] as List;
+  final id = phases[phaseIndex]['taskIds'][taskIndex] as String;
+  var orderIndex = taskIndex;
+  for (final phase in phases.take(phaseIndex)) {
+    orderIndex += (phase['taskIds'] as List).length;
+  }
+  return (docId: id, orderIndex: orderIndex);
 }
 
 class _FlattenedTaskDoc {
@@ -287,13 +391,30 @@ PersistedPathway _reconstructPersistedPathway({
   final seenPhases = <int>{};
   final rawPhases = pathwayData['phases'];
   if (rawPhases is Iterable) {
-    for (final item in rawPhases.whereType<Map>()) {
+    // Phase numbers are display labels and may repeat. In that case split
+    // their ordered tasks at the same boundaries used by _taskLocation.
+    final metadata = rawPhases.whereType<Map>();
+    final offsets = <int, int>{};
+    for (final phase in metadata) {
+      final number = _asInt(phase['phaseNumber']);
+      if (number != null && !seenPhases.add(number)) offsets[number] = 0;
+    }
+    for (final item in metadata) {
       final phaseMap = Map<String, dynamic>.from(item);
       final phaseNumber =
           _asInt(phaseMap['phaseNumber']) ?? (phases.length + 1);
       seenPhases.add(phaseNumber);
       final inlineRawTasks = phaseMap['tasks'];
-      final subcollectionTasks = tasksByPhase[phaseNumber];
+      var subcollectionTasks = tasksByPhase[phaseNumber];
+      final start = offsets[phaseNumber];
+      final ids = phaseMap['taskIds'];
+      if (start != null && ids is List && subcollectionTasks != null) {
+        offsets[phaseNumber] = start + ids.length;
+        subcollectionTasks = subcollectionTasks
+            .skip(start)
+            .take(ids.length)
+            .toList();
+      }
       final tasks = subcollectionTasks != null
           ? List<Task>.unmodifiable(subcollectionTasks)
           : (inlineRawTasks is Iterable
@@ -379,7 +500,7 @@ PersistedPathway _reconstructPersistedPathway({
 
 /// Production Cloud Firestore implementation using atomic [WriteBatch] writes
 /// under `users/{uid}/pathways/{pathwayId}` and `tasks/{taskId}`.
-class FirestoreService implements PathwayPersistenceService {
+class FirestoreService extends EditablePathwayService {
   FirestoreService({FirebaseFirestore? firestore, DateTime Function()? clock})
     : _injectedFirestore = firestore,
       _clock = clock ?? _defaultUtcClock;
@@ -474,29 +595,72 @@ class FirestoreService implements PathwayPersistenceService {
     );
   }
 
-  @override
-  Future<void> archivePathway(String uid, String pathwayId) async {
-    final cleanUid = uid.trim();
-    final cleanPathwayId = pathwayId.trim();
-    if (cleanUid.isEmpty || cleanPathwayId.isEmpty) {
+  DocumentReference<Map<String, dynamic>> _pathwayRef(
+    String uid,
+    String pathwayId,
+  ) {
+    if (uid.trim().isEmpty || pathwayId.trim().isEmpty) {
       throw ArgumentError('uid and pathwayId must not be empty.');
     }
+    return _pathwaysRef(uid.trim()).doc(pathwayId.trim());
+  }
 
-    await _pathwaysRef(cleanUid).doc(cleanPathwayId).update(<String, dynamic>{
-      'status': PathwayStatus.archived.name,
-      'updatedAt': FieldValue.serverTimestamp(),
+  @override
+  Future<void> _updateStatus(
+    String uid,
+    String pathwayId,
+    PathwayStatus status,
+  ) async {
+    final ref = _pathwayRef(uid, pathwayId);
+    await _db.runTransaction((transaction) async {
+      final data = (await transaction.get(ref)).data();
+      if (data == null) throw StateError('Pathway not found.');
+      if (status != PathwayStatus.archived) _requireEditable(data);
+      transaction.update(ref, {
+        'status': status.name,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  @override
+  Future<Task> editTask(
+    String uid,
+    String pathwayId,
+    int phaseIndex,
+    int taskIndex,
+    TaskEdit edit,
+  ) async {
+    final ref = _pathwayRef(uid, pathwayId);
+    return _db.runTransaction((transaction) async {
+      final data = (await transaction.get(ref)).data();
+      if (data == null) throw StateError('Pathway not found.');
+      final location = _taskLocation(data, phaseIndex, taskIndex);
+      final taskRef = ref.collection('tasks').doc(location.docId);
+      final task = (await transaction.get(taskRef)).data();
+      if (task == null) throw StateError('Task not found.');
+      final current = Task.fromJson(task);
+      final changes = edit._changes(current, _clock());
+      final updated = Task.fromJson({...task, ...changes});
+      transaction.update(taskRef, {
+        ...changes,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      // The pathway stream observes the parent, not its tasks subcollection.
+      transaction.update(ref, {
+        if (current.isCompleted != updated.isCompleted)
+          'completedTaskCount': FieldValue.increment(
+            updated.isCompleted ? 1 : -1,
+          ),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      return updated;
     });
   }
 
   @override
   Future<void> deletePathway(String uid, String pathwayId) async {
-    final cleanUid = uid.trim();
-    final cleanPathwayId = pathwayId.trim();
-    if (cleanUid.isEmpty || cleanPathwayId.isEmpty) {
-      throw ArgumentError('uid and pathwayId must not be empty.');
-    }
-
-    final pathwayRef = _pathwaysRef(cleanUid).doc(cleanPathwayId);
+    final pathwayRef = _pathwayRef(uid, pathwayId);
     final taskSnapshot = await pathwayRef.collection('tasks').get();
 
     const chunkLimit = 450;
@@ -545,7 +709,7 @@ class FirestoreService implements PathwayPersistenceService {
 /// Local [SharedPreferences]-backed persistence mirror used when
 /// `USE_MOCK_AI=true` or Firebase is not initialized (e.g. Chrome preview and
 /// unit/widget tests).
-class MockFirestoreService implements PathwayPersistenceService {
+class MockFirestoreService extends EditablePathwayService {
   MockFirestoreService({this.prefs, DateTime Function()? clock})
     : _clock = clock ?? _defaultUtcClock;
 
@@ -558,6 +722,7 @@ class MockFirestoreService implements PathwayPersistenceService {
   final Map<String, List<Map<String, dynamic>>> _memoryFallback =
       <String, List<Map<String, dynamic>>>{};
   int _idSequence = 0;
+  bool _disposed = false;
 
   static String storageKeyFor(String uid) =>
       '${storageKeyPrefix}_${uid.trim()}';
@@ -590,31 +755,47 @@ class MockFirestoreService implements PathwayPersistenceService {
       now: now,
     );
 
-    final records = await _readRecords(cleanUid);
-    records.insert(0, <String, dynamic>{
-      'pathway': flattened.pathwayData,
-      'tasks': flattened.taskDocs.map((t) => t.data).toList(),
+    return _changeRecords(cleanUid, (records) {
+      records.insert(0, <String, dynamic>{
+        'pathway': flattened.pathwayData,
+        'tasks': flattened.taskDocs.map((t) => t.data).toList(),
+      });
+      return flattened.persistedPathway;
     });
-    await _writeRecords(cleanUid, records);
-    _notify(cleanUid, records);
-
-    return flattened.persistedPathway;
   }
 
   @override
-  Stream<List<PersistedPathway>> watchPathways(String uid) async* {
+  Stream<List<PersistedPathway>> watchPathways(String uid) {
     final cleanUid = uid.trim();
     if (cleanUid.isEmpty) {
-      yield const <PersistedPathway>[];
-      return;
+      return Stream.value(const <PersistedPathway>[]);
     }
 
-    yield await fetchPathways(cleanUid);
-    final controller = _controllers.putIfAbsent(
-      cleanUid,
-      () => StreamController<List<PersistedPathway>>.broadcast(),
-    );
-    yield* controller.stream;
+    return Stream.multi((listener) async {
+      if (_disposed) {
+        listener.close();
+        return;
+      }
+      // Subscribe before reading so a write during startup wins over a stale read.
+      final controller = _controllers.putIfAbsent(
+        cleanUid,
+        () => StreamController<List<PersistedPathway>>.broadcast(),
+      );
+      var receivedUpdate = false;
+      final subscription = controller.stream.listen((items) {
+        receivedUpdate = true;
+        listener.add(items);
+      }, onDone: listener.close);
+      listener.onCancel = subscription.cancel;
+      bool needsInitial() =>
+          !receivedUpdate && !_disposed && listener.hasListener;
+      try {
+        final initial = await fetchPathways(cleanUid);
+        if (needsInitial()) listener.add(initial);
+      } catch (error, stack) {
+        if (needsInitial()) listener.addError(error, stack);
+      }
+    });
   }
 
   @override
@@ -627,33 +808,59 @@ class MockFirestoreService implements PathwayPersistenceService {
   }
 
   @override
-  Future<void> archivePathway(String uid, String pathwayId) async {
+  Future<void> _updateStatus(
+    String uid,
+    String pathwayId,
+    PathwayStatus status,
+  ) => _editRecord(uid, pathwayId, (pathway, tasks, now) {
+    if (status != PathwayStatus.archived) _requireEditable(pathway);
+    pathway['status'] = status.name;
+  });
+
+  @override
+  Future<Task> editTask(
+    String uid,
+    String pathwayId,
+    int phaseIndex,
+    int taskIndex,
+    TaskEdit edit,
+  ) => _editRecord(uid, pathwayId, (pathway, tasks, now) {
+    final location = _taskLocation(pathway, phaseIndex, taskIndex);
+    final task = tasks.firstWhere(
+      (item) => item['orderIndex'] == location.orderIndex,
+      orElse: () => throw StateError('Task not found.'),
+    );
+    task.addAll(edit._changes(Task.fromJson(task), now));
+    task['updatedAt'] = now.toIso8601String();
+    pathway['completedTaskCount'] = tasks
+        .where((t) => t['isCompleted'] == true)
+        .length;
+    return Task.fromJson(task);
+  });
+
+  Future<T> _editRecord<T>(
+    String uid,
+    String pathwayId,
+    T Function(Map<String, dynamic>, Iterable<Map<String, dynamic>>, DateTime)
+    edit,
+  ) async {
     final cleanUid = uid.trim();
     final cleanPathwayId = pathwayId.trim();
     if (cleanUid.isEmpty || cleanPathwayId.isEmpty) {
       throw ArgumentError('uid and pathwayId must not be empty.');
     }
-
-    final records = await _readRecords(cleanUid);
-    var updated = false;
-    final nowIso = _clock().toIso8601String();
-
-    for (final record in records) {
-      final pathwayMap = record['pathway'];
-      if (pathwayMap is Map && pathwayMap['id'] == cleanPathwayId) {
-        pathwayMap['status'] = PathwayStatus.archived.name;
-        pathwayMap['updatedAt'] = nowIso;
-        updated = true;
-        break;
-      }
-    }
-
-    if (!updated) {
-      throw StateError('Pathway "$cleanPathwayId" not found for user.');
-    }
-
-    await _writeRecords(cleanUid, records);
-    _notify(cleanUid, records);
+    return _changeRecords(cleanUid, (records) {
+      final record = records.firstWhere(
+        (item) => item['pathway']?['id'] == cleanPathwayId,
+        orElse: () => throw StateError('Pathway not found.'),
+      );
+      final pathway = record['pathway'] as Map<String, dynamic>;
+      final tasks = (record['tasks'] as List).cast<Map<String, dynamic>>();
+      final now = _clock();
+      final result = edit(pathway, tasks, now);
+      pathway['updatedAt'] = now.toIso8601String();
+      return result;
+    });
   }
 
   @override
@@ -664,17 +871,15 @@ class MockFirestoreService implements PathwayPersistenceService {
       throw ArgumentError('uid and pathwayId must not be empty.');
     }
 
-    final records = await _readRecords(cleanUid);
-    records.removeWhere((record) {
-      final pathwayMap = record['pathway'];
-      return pathwayMap is Map && pathwayMap['id'] == cleanPathwayId;
+    await _changeRecords(cleanUid, (records) {
+      records.removeWhere(
+        (record) => record['pathway']?['id'] == cleanPathwayId,
+      );
     });
-
-    await _writeRecords(cleanUid, records);
-    _notify(cleanUid, records);
   }
 
   void dispose() {
+    _disposed = true;
     for (final controller in _controllers.values) {
       controller.close();
     }
@@ -721,6 +926,29 @@ class MockFirestoreService implements PathwayPersistenceService {
     return List<PersistedPathway>.unmodifiable(decoded);
   }
 
+  // A single preferences value holds all pathways for a user. Serialize the
+  // full read/modify/write cycle so overlapping edits cannot erase each other.
+  Future<void> _pendingWrite = Future.value();
+
+  Future<T> _changeRecords<T>(
+    String uid,
+    T Function(List<Map<String, dynamic>>) change,
+  ) async {
+    final previous = _pendingWrite;
+    final done = Completer<void>();
+    _pendingWrite = done.future;
+    await previous;
+    try {
+      final records = await _readRecords(uid);
+      final result = change(records);
+      await _writeRecords(uid, records);
+      _notify(uid, records);
+      return result;
+    } finally {
+      done.complete();
+    }
+  }
+
   Future<List<Map<String, dynamic>>> _readRecords(String uid) async {
     final store = await _resolvePrefs();
     final key = storageKeyFor(uid);
@@ -753,12 +981,19 @@ class MockFirestoreService implements PathwayPersistenceService {
     String uid,
     List<Map<String, dynamic>> records,
   ) async {
-    _memoryFallback[uid] = records
-        .map((item) => Map<String, dynamic>.from(jsonDecode(jsonEncode(item))))
-        .toList();
     final store = await _resolvePrefs();
-    if (store != null) {
-      await store.setString(storageKeyFor(uid), jsonEncode(records));
+    if (store == null) {
+      _memoryFallback[uid] = records;
+      return;
+    }
+    try {
+      if (!await store.setString(storageKeyFor(uid), jsonEncode(records))) {
+        throw StateError('Could not save your pathways.');
+      }
+    } catch (_) {
+      // SharedPreferences updates its cache before the platform write finishes.
+      await store.reload();
+      rethrow;
     }
   }
 

@@ -30,12 +30,17 @@ class RoadmapState {
     this.isLoading = false,
     this.isMutating = false,
     this.errorMessage,
+    this.isMutationError = false,
   });
 
   final List<PersistedPathway> pathways;
   final bool isLoading;
   final bool isMutating;
   final String? errorMessage;
+  final bool isMutationError;
+
+  // The originating button or sheet already reports a failed write.
+  String? get loadError => isMutationError ? null : errorMessage;
 
   List<PersistedPathway> get activePathways =>
       List<PersistedPathway>.unmodifiable(
@@ -61,21 +66,25 @@ class RoadmapState {
     activePathways.expand((pathway) => pathway.allTasks),
   );
 
+  PersistedPathway? pathwayById(String id) =>
+      pathways.where((pathway) => pathway.id == id).firstOrNull;
+
+  Task? taskAt(String pathwayId, int phaseIndex, int taskIndex) =>
+      pathwayById(pathwayId)?.roadmap.phases
+          .elementAtOrNull(phaseIndex)
+          ?.tasks
+          .elementAtOrNull(taskIndex);
+
   /// Returns all persisted tasks belonging to [pathwayId] in order.
-  List<Task> tasksForPathway(String pathwayId) {
-    for (final pathway in pathways) {
-      if (pathway.id == pathwayId) {
-        return pathway.allTasks;
-      }
-    }
-    return const <Task>[];
-  }
+  List<Task> tasksForPathway(String pathwayId) =>
+      pathwayById(pathwayId)?.allTasks ?? const <Task>[];
 
   RoadmapState copyWith({
     List<PersistedPathway>? pathways,
     bool? isLoading,
     bool? isMutating,
     String? errorMessage,
+    bool isMutationError = false,
     bool clearError = false,
   }) {
     return RoadmapState(
@@ -83,6 +92,9 @@ class RoadmapState {
       isLoading: isLoading ?? this.isLoading,
       isMutating: isMutating ?? this.isMutating,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      isMutationError:
+          !clearError &&
+          (errorMessage == null ? this.isMutationError : isMutationError),
     );
   }
 }
@@ -95,13 +107,12 @@ class RoadmapNotifier extends Notifier<RoadmapState> {
   @override
   RoadmapState build() {
     final generation = ++_generation;
-    var disposed = false;
 
     _subscription?.cancel();
     _subscription = null;
 
     ref.onDispose(() {
-      disposed = true;
+      _generation++;
       _subscription?.cancel();
       _subscription = null;
     });
@@ -126,7 +137,7 @@ class RoadmapNotifier extends Notifier<RoadmapState> {
         .watchPathways(uid)
         .listen(
           (items) {
-            if (disposed || generation != _generation) return;
+            if (generation != _generation) return;
             state = state.copyWith(
               pathways: List<PersistedPathway>.unmodifiable(items),
               isLoading: false,
@@ -134,7 +145,7 @@ class RoadmapNotifier extends Notifier<RoadmapState> {
             );
           },
           onError: (Object error, StackTrace _) {
-            if (disposed || generation != _generation) return;
+            if (generation != _generation) return;
             state = state.copyWith(
               isLoading: false,
               errorMessage: 'Could not load your saved pathways.',
@@ -149,93 +160,135 @@ class RoadmapNotifier extends Notifier<RoadmapState> {
   Future<PersistedPathway> startPathway(
     Roadmap roadmap, {
     String source = 'template',
-  }) async {
-    final uid = _requireSignedInUid();
-    final service = ref.read(firestoreServiceProvider);
+  }) => _mutate(
+    'Could not start pathway.',
+    (service, uid) => service.saveRoadmap(uid, roadmap, source: source),
+    (saved) => [saved, ...state.pathways.where((item) => item.id != saved.id)],
+  );
 
-    state = state.copyWith(isMutating: true, clearError: true);
-    try {
-      final saved = await service.saveRoadmap(uid, roadmap, source: source);
-      final merged = <PersistedPathway>[
-        saved,
-        ...state.pathways.where((item) => item.id != saved.id),
-      ];
-      state = state.copyWith(
-        pathways: List<PersistedPathway>.unmodifiable(merged),
-        isLoading: false,
-        isMutating: false,
-        clearError: true,
-      );
-      return saved;
-    } catch (error) {
-      state = state.copyWith(
-        isMutating: false,
-        errorMessage: _friendlyError(
-          error,
-          fallback: 'Could not start pathway.',
-        ),
-      );
-      rethrow;
-    }
+  Future<void> pausePathway(String pathwayId) => _updateStatus(
+    pathwayId,
+    PathwayStatus.paused,
+    'Could not pause pathway.',
+    (service, uid) => service.pausePathway(uid, pathwayId),
+  );
+
+  Future<void> resumePathway(String pathwayId) => _updateStatus(
+    pathwayId,
+    PathwayStatus.active,
+    'Could not resume pathway.',
+    (service, uid) => service.resumePathway(uid, pathwayId),
+  );
+
+  Future<void> archivePathway(String pathwayId) => _updateStatus(
+    pathwayId,
+    PathwayStatus.archived,
+    'Could not archive pathway.',
+    (service, uid) => service.archivePathway(uid, pathwayId),
+  );
+
+  Future<void> _updateStatus(
+    String pathwayId,
+    PathwayStatus status,
+    String fallback,
+    Future<void> Function(PathwayPersistenceService, String) write,
+  ) => _mutate<void>(
+    fallback,
+    write,
+    (_) => [
+      for (final item in state.pathways)
+        if (item.id == pathwayId && item.status != status)
+          item.copyWith(status: status, updatedAt: DateTime.now().toUtc())
+        else
+          item,
+    ],
+  );
+
+  Future<void> setTaskStatus(
+    String pathwayId,
+    int phaseIndex,
+    int taskIndex, {
+    required bool completed,
+    required bool skipped,
+  }) async {
+    await _editTask(
+      pathwayId,
+      phaseIndex,
+      taskIndex,
+      TaskEdit.status(completed: completed, skipped: skipped),
+    );
   }
 
-  /// Archives [pathwayId] while preserving its task subcollection.
-  Future<void> archivePathway(String pathwayId) async {
-    final uid = _requireSignedInUid();
-    final service = ref.read(firestoreServiceProvider);
+  Future<void> setReminderTime(
+    String pathwayId,
+    int phaseIndex,
+    int taskIndex,
+    String time,
+  ) async {
+    await _editTask(pathwayId, phaseIndex, taskIndex, TaskEdit.reminder(time));
+  }
 
-    state = state.copyWith(isMutating: true, clearError: true);
-    try {
-      await service.archivePathway(uid, pathwayId);
-      final now = DateTime.now().toUtc();
-      final updated = state.pathways
-          .map(
-            (item) => item.id == pathwayId
-                ? item.copyWith(status: PathwayStatus.archived, updatedAt: now)
-                : item,
-          )
-          .toList();
-      state = state.copyWith(
-        pathways: List<PersistedPathway>.unmodifiable(updated),
-        isMutating: false,
-        clearError: true,
-      );
-    } catch (error) {
-      state = state.copyWith(
-        isMutating: false,
-        errorMessage: _friendlyError(
-          error,
-          fallback: 'Could not archive pathway.',
-        ),
-      );
-      rethrow;
-    }
+  Future<void> _editTask(
+    String pathwayId,
+    int phaseIndex,
+    int taskIndex,
+    TaskEdit edit,
+  ) async {
+    await _mutate<Task>(
+      'Could not update task.',
+      (service, uid) =>
+          service.editor.editTask(uid, pathwayId, phaseIndex, taskIndex, edit),
+      (updated) => state.pathways.map((item) {
+        if (item.id != pathwayId) return item;
+        final phases = item.roadmap.phases.toList();
+        final phase = phases[phaseIndex];
+        if (phase.tasks[taskIndex] == updated) return item;
+        final tasks = phase.tasks.toList()..[taskIndex] = updated;
+        phases[phaseIndex] = phase.copyWith(tasks: tasks);
+        return item.copyWith(
+          roadmap: item.roadmap.copyWith(phases: phases),
+          updatedAt: DateTime.now().toUtc(),
+        );
+      }).toList(),
+    );
   }
 
   /// Deletes [pathwayId] and its tasks subcollection.
-  Future<void> deletePathway(String pathwayId) async {
-    final uid = _requireSignedInUid();
-    final service = ref.read(firestoreServiceProvider);
+  Future<void> deletePathway(String pathwayId) => _mutate<void>(
+    'Could not delete pathway.',
+    (service, uid) => service.deletePathway(uid, pathwayId),
+    (_) => state.pathways.where((item) => item.id != pathwayId).toList(),
+  );
 
+  // Merge only after persistence succeeds and only into the original session.
+  Future<T> _mutate<T>(
+    String fallback,
+    Future<T> Function(PathwayPersistenceService, String) write,
+    List<PersistedPathway> Function(T) merge,
+  ) async {
+    final uid = _requireSignedInUid();
+    if (state.isMutating) throw StateError('A pathway update is in progress.');
+    final generation = _generation;
     state = state.copyWith(isMutating: true, clearError: true);
     try {
-      await service.deletePathway(uid, pathwayId);
-      final remaining = state.pathways
-          .where((item) => item.id != pathwayId)
-          .toList();
-      state = state.copyWith(
-        pathways: List<PersistedPathway>.unmodifiable(remaining),
-        isMutating: false,
-        clearError: true,
-      );
+      final result = await write(ref.read(firestoreServiceProvider), uid);
+      if (generation == _generation) {
+        state = state.copyWith(
+          pathways: List<PersistedPathway>.unmodifiable(merge(result)),
+          isLoading: false,
+          isMutating: false,
+          clearError: true,
+        );
+      }
+      return result;
     } catch (error) {
-      state = state.copyWith(
-        isMutating: false,
-        errorMessage: _friendlyError(
-          error,
-          fallback: 'Could not delete pathway.',
-        ),
-      );
+      if (generation == _generation) {
+        state = state.copyWith(
+          isMutating: false,
+          errorMessage: _friendlyError(error, fallback: fallback),
+          isMutationError: true,
+        );
+      }
       rethrow;
     }
   }
@@ -245,16 +298,20 @@ class RoadmapNotifier extends Notifier<RoadmapState> {
     final uid = ref.read(authStateProvider).valueOrNull?.id.trim();
     if (uid == null || uid.isEmpty) return;
 
+    final generation = _generation;
+    final previous = state.pathways;
     final service = ref.read(firestoreServiceProvider);
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final items = await service.fetchPathways(uid);
+      if (generation != _generation || previous != state.pathways) return;
       state = state.copyWith(
         pathways: List<PersistedPathway>.unmodifiable(items),
         isLoading: false,
         clearError: true,
       );
     } catch (error) {
+      if (generation != _generation || previous != state.pathways) return;
       state = state.copyWith(
         isLoading: false,
         errorMessage: _friendlyError(

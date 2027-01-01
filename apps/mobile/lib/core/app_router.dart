@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -8,14 +8,13 @@ import 'package:bloompath/features/explore/explore_screen.dart';
 import 'package:bloompath/features/onboarding/onboarding_screen.dart';
 import 'package:bloompath/features/profile/profile_screen.dart';
 import 'package:bloompath/features/progress/progress_screen.dart';
+import 'package:bloompath/features/roadmap/roadmap_detail_screen.dart';
 import 'package:bloompath/features/roadmap/roadmap_screen.dart';
 import 'package:bloompath/features/splash/splash_screen.dart';
 import 'package:bloompath/providers/auth_provider.dart';
 import 'package:bloompath/providers/onboarding_provider.dart';
 import 'package:bloompath/services/auth_service.dart';
 import 'package:bloompath/widgets/app_shell.dart';
-
-final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
 String? authRedirect(
   String location,
@@ -46,20 +45,42 @@ String? authRedirect(
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final rootNavigatorKey = GlobalKey<NavigatorState>();
   final refresh = ValueNotifier<int>(0);
   ref.onDispose(refresh.dispose);
 
   ref.listen(authStateProvider, (_, _) => refresh.value++);
   ref.listen(onboardingCompleteProvider, (_, _) => refresh.value++);
 
+  // A cold link can pass through splash, sign-in and onboarding. Never carry
+  // the current user's open plan into another session on sign-out.
+  Uri? pendingPathway;
+  bool signedIn = false;
   return GoRouter(
-    navigatorKey: _rootNavigatorKey,
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/splash',
     refreshListenable: refresh,
     redirect: (context, state) {
       final authState = ref.read(authStateProvider);
       final onboardingComplete = ref.read(onboardingCompleteProvider);
-      return authRedirect(state.matchedLocation, authState, onboardingComplete);
+      final redirect = authRedirect(
+        state.matchedLocation,
+        authState,
+        onboardingComplete,
+      );
+      final signingOut = signedIn && authState.valueOrNull == null;
+      signedIn = authState.valueOrNull != null;
+      if (signingOut) {
+        pendingPathway = null;
+      } else if (redirect != null &&
+          state.matchedLocation.startsWith('/pathways/')) {
+        pendingPathway = state.uri;
+      } else if (redirect == '/dashboard' && pendingPathway != null) {
+        final pending = pendingPathway;
+        pendingPathway = null;
+        return pending.toString();
+      }
+      return redirect;
     },
     routes: [
       GoRoute(
@@ -97,6 +118,22 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/pathways',
                 builder: (context, state) => const RoadmapScreen(),
+                routes: [
+                  GoRoute(
+                    parentNavigatorKey: rootNavigatorKey,
+                    path: ':pathwayId',
+                    builder: (context, state) {
+                      final extra = state.extra;
+                      final taskId =
+                          state.uri.queryParameters['highlightTaskId'] ??
+                          (extra is Map ? extra['highlightTaskId'] : extra);
+                      return RoadmapDetailScreen(
+                        pathwayId: state.pathParameters['pathwayId']!,
+                        highlightTaskId: taskId is String ? taskId : null,
+                      );
+                    },
+                  ),
+                ],
               ),
             ],
           ),

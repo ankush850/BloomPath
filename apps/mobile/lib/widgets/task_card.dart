@@ -53,12 +53,12 @@ class TaskCard extends StatelessWidget {
           ? const Color(0xFF1A2232)
           : const Color(0xFFF1F5F9);
       borderColor = colorScheme.outlineVariant;
-      titleColor = colorScheme.onSurface.withValues(alpha: 0.58);
-      metaColor = colorScheme.onSurfaceVariant.withValues(alpha: 0.8);
+      titleColor = colorScheme.onSurface.withValues(alpha: 0.68);
+      metaColor = colorScheme.onSurfaceVariant;
       pillBackground = colorScheme.surfaceContainerHighest.withValues(
         alpha: isDark ? 0.5 : 0.7,
       );
-      pillForeground = colorScheme.onSurfaceVariant;
+      pillForeground = colorScheme.onSurface;
     } else {
       cardBackground = isDark ? AppTheme.slateSurface : Colors.white;
       borderColor = isDark
@@ -287,7 +287,7 @@ class _StatusBadge extends StatelessWidget {
         : theme.colorScheme.surfaceContainerHighest;
     final Color fg = isCompleted
         ? (isDark ? const Color(0xFF5EEAD4) : AppTheme.emerald)
-        : theme.colorScheme.onSurfaceVariant;
+        : theme.colorScheme.onSurface;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

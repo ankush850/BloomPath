@@ -2,7 +2,8 @@ import 'package:bloompath/models/task.dart';
 import 'package:bloompath/services/firestore_service.dart';
 import 'package:flutter/material.dart';
 
-typedef TaskKey = ({String pathway, int phase, String task});
+// Match the editor's location even for two tasks with the same template ID.
+typedef TaskKey = ({String pathway, int phase, int task});
 
 enum TaskState { pending, done, skipped }
 
@@ -42,7 +43,7 @@ List<DailyTask> todayFor(
   ).difference(DateTime.utc(start.year, start.month, start.day)).inDays;
   final week = days ~/ 7 + 1;
   int nextWeek = 1;
-  for (final phase in path.roadmap.phases) {
+  for (final (i, phase) in path.roadmap.phases.indexed) {
     final bounds = phase.weeks?.split('-');
     final first = int.tryParse(bounds?.first.trim() ?? '') ?? nextWeek;
     final last =
@@ -52,32 +53,28 @@ List<DailyTask> todayFor(
       nextWeek = last + 1;
       if (week < first || week > last) continue;
     }
-    for (final task in phase.tasks) {
+    for (final (j, task) in phase.tasks.indexed) {
       if (task.dayOfWeek.isNotEmpty &&
           !task.dayOfWeek.any(
             (s) => s.trim().toLowerCase().startsWith(weekday),
           )) {
         continue;
       }
-      final key = (
-        pathway: path.id,
-        phase: phase.phaseNumber,
-        task: task.taskId,
-      );
+      final key = (pathway: path.id, phase: i, task: j);
       final edit = edits[key];
       final done =
           task.isCompleted &&
           (task.completedAt == null ||
               DateUtils.isSameDay(task.completedAt!.toLocal(), date));
-      tasks.add(
-        DailyTask(
-          key,
-          task,
-          path,
-          edit?.state ?? (done ? TaskState.done : TaskState.pending),
-          edit,
-        ),
-      );
+      final skipped =
+          task.isSkipped &&
+          DateUtils.isSameDay(task.skippedAt?.toLocal(), date);
+      final saved = done
+          ? TaskState.done
+          : skipped
+          ? TaskState.skipped
+          : TaskState.pending;
+      tasks.add(DailyTask(key, task, path, edit?.state ?? saved, edit));
     }
   }
   return tasks;

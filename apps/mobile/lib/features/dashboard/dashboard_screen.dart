@@ -65,6 +65,30 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
     final profile = ref.watch(userProfileProvider);
     final auth = ref.watch(authStateProvider).valueOrNull;
     final state = ref.watch(roadmapProvider);
+    // An edit in the task sheet supersedes only the corresponding daily
+    // preview. A pause, resume or refresh must not discard unrelated edits.
+    ref.listen(roadmapProvider, (before, after) {
+      _edits.removeWhere((key, _) => after.pathwayById(key.pathway) == null);
+      _edits.updateAll((key, edit) {
+        final previous = before?.taskAt(key.pathway, key.phase, key.task);
+        final current = after.taskAt(key.pathway, key.phase, key.task);
+        if (current == null || previous == null || previous == current) {
+          return edit;
+        }
+        final statusChanged =
+            previous.isCompleted != current.isCompleted ||
+            previous.isSkipped != current.isSkipped ||
+            previous.completedAt != current.completedAt ||
+            previous.skippedAt != current.skippedAt;
+        return (
+          state: statusChanged ? null : edit.state,
+          title: current.title == previous.title ? edit.title : null,
+          reminder: current.customReminderTime == previous.customReminderTime
+              ? edit.reminder
+              : null,
+        );
+      });
+    });
     final now = DateTime.now();
     final name = [profile?.displayName, auth?.displayName]
         .whereType<String>()
@@ -149,10 +173,10 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                         style: theme.textTheme.headlineLarge,
                       ),
                       const SizedBox(height: 16),
-                      if (state.errorMessage != null)
+                      if (state.loadError != null)
                         _Notice(
                           title: 'Could not load pathways',
-                          detail: state.errorMessage!,
+                          detail: state.loadError!,
                           icon: Icons.cloud_off_outlined,
                           action: TextButton(
                             onPressed: refresh,
@@ -161,9 +185,24 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                         ),
                       if (state.isLoading && paths.isEmpty)
                         const LinearProgressIndicator()
-                      else if (paths.isEmpty && state.errorMessage == null)
+                      else if (paths.isEmpty &&
+                          state.loadError == null &&
+                          state.pausedPathways.isNotEmpty)
                         _Notice(
-                          title: 'Start your first pathway',
+                          title: 'Your pathways are paused',
+                          detail:
+                              'Resume a pathway to see its tasks here again.',
+                          icon: Icons.pause_circle_outline,
+                          action: FilledButton(
+                            onPressed: pathways,
+                            child: const Text('View paused pathways'),
+                          ),
+                        )
+                      else if (paths.isEmpty && state.loadError == null)
+                        _Notice(
+                          title: state.pathways.isEmpty
+                              ? 'Start your first pathway'
+                              : 'No active pathways',
                           detail:
                               'Choose a routine that fits your day. Your daily checklist will appear here.',
                           icon: Icons.spa_outlined,
