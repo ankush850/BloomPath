@@ -1,5 +1,6 @@
 import 'package:bloompath/core/app_router.dart';
 import 'package:bloompath/core/app_theme.dart';
+import 'package:bloompath/features/roadmap/widgets/progress_sprig.dart';
 import 'package:bloompath/features/roadmap/widgets/task_detail_sheet.dart';
 import 'package:bloompath/models/milestone.dart';
 import 'package:bloompath/models/phase.dart';
@@ -162,6 +163,11 @@ void main() {
               scale: scale,
             );
             expect(find.text('Completed & Archived'), findsOneWidget);
+            expect(tester.takeException(), isNull);
+
+            await tester.tap(find.text('View Plan'));
+            await tester.pumpAndSettle();
+            expect(find.byType(ProgressSprig), findsOneWidget);
             expect(tester.takeException(), isNull);
 
             fixture.router.go('/pathways/${fixture.active.id}?task=mobility');

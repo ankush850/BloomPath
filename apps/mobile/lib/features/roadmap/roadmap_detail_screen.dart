@@ -5,8 +5,10 @@ import 'package:bloompath/services/firestore_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'pathway_schedule.dart';
 import 'pathway_task_edits.dart';
 import 'widgets/pathway_pause_button.dart';
+import 'widgets/progress_sprig.dart';
 import 'widgets/task_detail_sheet.dart';
 
 class RoadmapDetailScreen extends ConsumerWidget {
@@ -118,6 +120,9 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
     final edits = ref.watch(pathwayTaskEditsProvider);
     final target = _findHighlightedTask();
     final total = pathway.taskCount;
+    final schedule = PathwaySchedule(pathway, DateTime.now());
+    final currentPhase = schedule.phaseIndex;
+    final active = pathway.status == PathwayStatus.active;
     final completed = pathwayCompletedTasks(pathway, edits);
     final progress = total == 0 ? 0.0 : completed / total;
     final safety = roadmap.safetyDisclaimer.trim();
@@ -134,19 +139,35 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    roadmap.title,
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      color: colors.onPrimaryContainer,
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              roadmap.title,
+                              style: theme.textTheme.headlineSmall?.copyWith(
+                                color: colors.onPrimaryContainer,
+                              ),
+                            ),
+                            if (roadmap.description.trim().isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                roadmap.description.trim(),
+                                style: TextStyle(
+                                  color: colors.onPrimaryContainer,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      const ProgressSprig(),
+                    ],
                   ),
-                  if (roadmap.description.trim().isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      roadmap.description.trim(),
-                      style: TextStyle(color: colors.onPrimaryContainer),
-                    ),
-                  ],
                   const SizedBox(height: 16),
                   Row(
                     children: [
@@ -247,6 +268,20 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
           const SizedBox(height: 18),
           Text('Phase timeline', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
+          if (active && currentPhase != null) ...[
+            Text(
+              schedule.isRestDay
+                  ? 'Week ${schedule.week} · Rest day'
+                  : 'Week ${schedule.week} · ${roadmap.phases[currentPhase].title}',
+              style: theme.textTheme.bodyMedium,
+            ),
+            if (schedule.optionalActivity case final activity?)
+              Text(
+                'Optional today: $activity',
+                style: theme.textTheme.bodySmall,
+              ),
+            const SizedBox(height: 8),
+          ],
           if (roadmap.phases.isEmpty)
             const Text('This pathway has no phases yet.'),
           for (final (phaseIndex, phase) in roadmap.phases.indexed)
@@ -260,7 +295,8 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
                     phaseIndex,
                     target?.phaseIndex,
                   )),
-                  initiallyExpanded: phaseIndex == (target?.phaseIndex ?? 0),
+                  initiallyExpanded:
+                      phaseIndex == (target?.phaseIndex ?? currentPhase ?? 0),
                   leading: CircleAvatar(
                     radius: 15,
                     backgroundColor: colors.primaryContainer,
@@ -292,6 +328,7 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
                         pathwayTaskKey(pathway.id, phaseIndex, taskIndex, task),
                         edits,
                         target,
+                        dueToday: active && schedule.isDue(phaseIndex, task),
                       ),
                   ],
                 ),
@@ -306,8 +343,9 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
     Task task,
     PathwayTaskKey key,
     Map<PathwayTaskKey, PathwayTaskEdit> edits,
-    PathwayTaskKey? target,
-  ) {
+    PathwayTaskKey? target, {
+    required bool dueToday,
+  }) {
     final edit = edits[key];
     final status = pathwayTaskStatus(task, edit);
     final statusLabel = switch (status) {
@@ -319,7 +357,12 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
         edit?.reminder?.format(context) ??
         task.customReminderTime ??
         task.recommendedTime;
-    final info = ['${task.durationMinutes} min', ?reminder, ?statusLabel];
+    final info = [
+      '${task.durationMinutes} min',
+      ?reminder,
+      ?statusLabel,
+      if (dueToday && status == PathwayTaskStatus.pending) 'Due today',
+    ];
     return ListTile(
       key: key == target ? _highlightedTile : ValueKey(key),
       selected: key == target,
