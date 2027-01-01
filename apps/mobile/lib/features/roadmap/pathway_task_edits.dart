@@ -43,6 +43,15 @@ PathwayTaskStatus pathwayTaskStatus(Task task, PathwayTaskEdit? edit) =>
         ? PathwayTaskStatus.completed
         : PathwayTaskStatus.pending);
 
+String? pathwayTaskReminder(
+  BuildContext context,
+  Task task,
+  PathwayTaskEdit? edit,
+) =>
+    edit?.reminder?.format(context) ??
+    task.customReminderTime ??
+    task.recommendedTime;
+
 PathwayTaskKey pathwayTaskKey(
   String pathwayId,
   int phaseIndex,

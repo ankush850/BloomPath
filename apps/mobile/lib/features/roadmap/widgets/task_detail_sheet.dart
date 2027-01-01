@@ -20,9 +20,7 @@ class TaskDetailSheet extends ConsumerWidget {
     final status = pathwayTaskStatus(task, edit);
     final complete = status == PathwayTaskStatus.completed;
     final skipped = status == PathwayTaskStatus.skipped;
-    final savedTime = task.customReminderTime ?? task.recommendedTime;
-    final reminderText =
-        edit?.reminder?.format(context) ?? savedTime ?? 'No reminder set';
+    final reminder = pathwayTaskReminder(context, task, edit);
     final safety = task.safetyNote?.trim();
     final schedule = task.dayOfWeek.isEmpty
         ? task.frequency.replaceAll('_', ' ')
@@ -117,14 +115,14 @@ class TaskDetailSheet extends ConsumerWidget {
                       spacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text(reminderText),
+                        Text(reminder ?? 'No reminder set'),
                         TextButton.icon(
                           onPressed: () async {
                             final selected = await showTimePicker(
                               context: context,
                               initialTime:
                                   edit?.reminder ??
-                                  _readTime(savedTime) ??
+                                  _readTime(reminder) ??
                                   TimeOfDay.now(),
                             );
                             if (selected != null && context.mounted) {

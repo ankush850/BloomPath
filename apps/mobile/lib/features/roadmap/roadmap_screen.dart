@@ -163,6 +163,7 @@ class _PathwayCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final roadmap = pathway.roadmap;
+    final description = roadmap.description.trim();
     final busy = ref.watch(roadmapProvider.select((state) => state.isMutating));
     final archived = pathway.status == PathwayStatus.archived;
     final status = switch (pathway.status) {
@@ -215,10 +216,10 @@ class _PathwayCard extends ConsumerWidget {
                       const Icon(Icons.chevron_right_rounded),
                     ],
                   ),
-                  if (roadmap.description.trim().isNotEmpty) ...[
+                  if (description.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     Text(
-                      roadmap.description.trim(),
+                      description,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),

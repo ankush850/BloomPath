@@ -125,6 +125,7 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
     final completed = pathwayCompletedTasks(pathway, edits);
     final progress = total == 0 ? 0.0 : completed / total;
     final safety = roadmap.safetyDisclaimer.trim();
+    final description = roadmap.description.trim();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -151,10 +152,10 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
                                 color: colors.onPrimaryContainer,
                               ),
                             ),
-                            if (roadmap.description.trim().isNotEmpty) ...[
+                            if (description.isNotEmpty) ...[
                               const SizedBox(height: 6),
                               Text(
-                                roadmap.description.trim(),
+                                description,
                                 style: TextStyle(
                                   color: colors.onPrimaryContainer,
                                 ),
@@ -352,10 +353,7 @@ class _PathwayTimelineState extends ConsumerState<_PathwayTimeline> {
       PathwayTaskStatus.skipped => 'Skipped',
       PathwayTaskStatus.pending => null,
     };
-    final reminder =
-        edit?.reminder?.format(context) ??
-        task.customReminderTime ??
-        task.recommendedTime;
+    final reminder = pathwayTaskReminder(context, task, edit);
     final info = [
       '${task.durationMinutes} min',
       ?reminder,
