@@ -36,10 +36,9 @@ class PathwaySchedule {
     if (isRestDay || optional is! Map || _dayKey(optional['day']) != _day) {
       return null;
     }
-    final activity = optional['activity'];
-    return activity is String && activity.trim().isNotEmpty
-        ? activity.trim()
-        : null;
+    final rawActivity = optional['activity'];
+    final activity = rawActivity is String ? rawActivity.trim() : '';
+    return activity.isEmpty ? null : activity;
   }
 
   bool isDue(int phase, Task task) {

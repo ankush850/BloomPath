@@ -86,6 +86,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(TaskDetailSheet), findsOneWidget);
       expect(find.text('Breathe at a steady pace.'), findsOneWidget);
+      expect(find.text('Variations & progression'), findsNothing);
 
       await tester.tap(find.text('Complete'));
       await tester.pumpAndSettle();
@@ -144,6 +145,10 @@ void main() {
       );
       expect(
         find.text('Keep the movement within a comfortable range.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Easier variation: Try smaller circles.'),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

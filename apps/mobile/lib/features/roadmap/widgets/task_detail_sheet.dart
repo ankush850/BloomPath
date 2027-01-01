@@ -27,14 +27,15 @@ class TaskDetailSheet extends ConsumerWidget {
     final schedule = task.dayOfWeek.isEmpty
         ? task.frequency.replaceAll('_', ' ')
         : '${task.frequency.replaceAll('_', ' ')} · ${task.dayOfWeek.join(', ')}';
-    final variations = {
-      'Main variation': task.mainVariation,
-      'Easier variation': task.easierVariation,
-      'Progression tip': task.progressionTip,
-    };
-    final hasVariations = variations.values.any(
-      (text) => text?.trim().isNotEmpty ?? false,
-    );
+    final variations = [
+      for (final (label, text) in [
+        ('Main variation', task.mainVariation),
+        ('Easier variation', task.easierVariation),
+        ('Progression tip', task.progressionTip),
+      ])
+        if (text?.trim() case final value? when value.isNotEmpty)
+          '$label: $value',
+    ];
     final details = [
       if (task.sets case final sets?) '$sets sets',
       if (task.repetitions case final reps?) '$reps reps',
@@ -96,19 +97,17 @@ class TaskDetailSheet extends ConsumerWidget {
                         ),
                       ),
                     ),
-                  if (hasVariations)
+                  if (variations.isNotEmpty)
                     _TaskSection(
                       title: 'Variations & progression',
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          for (final entry in variations.entries)
-                            if (entry.value?.trim() case final value?
-                                when value.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: Text('${entry.key}: $value'),
-                              ),
+                          for (final variation in variations)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(variation),
+                            ),
                         ],
                       ),
                     ),
