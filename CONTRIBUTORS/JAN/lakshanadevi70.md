@@ -7,6 +7,7 @@ College & year: St. Joseph's Institute of Technology, B.Tech Artificial Intellig
 Existing feature explored: 
 1.Fitness – 2-week morning mobility routine.
 2.2-week circadian sleep rest
-skincare
+skincaregit status
+
 Suggested improvement:
-Wake at the same time daily, step outside into morning sunlight, and do a 10-minute dynamic mobility flow (Cat-Cow, World’s Greatest Stretch, 90/90 Hip Switches, Squat-to-Stand). Delay caffeine for 60 minutes, finish dinner three hours before bed, dim lights two hours before sleep, and avoid sleeping in on weekends.
+Create a more welcoming and motivating experience by combining flexible streak management, seamless and interactive onboarding, and simplified beginner-focused task guidance. Help users explore before signing up, maintain consistency without pressure, and understand the purpose behind every step they take.
